@@ -1,0 +1,7 @@
+{
+  "ticketId": "TCK_9999",
+  "name": "Test User",
+  "email": "not-a-valid-email",
+  "subject": "Missing message field test",
+  "_note": "INVALID — email is malformed and 'message' + 'source' fields are missing. Expected: 400 with error details."
+}

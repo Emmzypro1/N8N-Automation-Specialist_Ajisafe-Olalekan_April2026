@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1006",
+  "name": "Emeka Nwosu",
+  "email": "emeka.nwosu@example.com",
+  "subject": "Suggestion: Support for PDF export in reports",
+  "message": "I would love to see support for PDF export added to the reports module. Currently we can only export to CSV and that is not ideal for sharing with clients. Would be a great improvement and enhancement to the product.",
+  "source": "email"
+}

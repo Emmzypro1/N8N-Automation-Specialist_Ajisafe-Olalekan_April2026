@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1004",
+  "name": "Funmi Bakare",
+  "email": "funmi.bakare@example.com",
+  "subject": "Export feature is broken",
+  "message": "The CSV export button on the reports page does not do anything when I click it. No file downloads and there is no error message shown. It has been like this for two days.",
+  "source": "website"
+}

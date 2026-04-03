@@ -1,0 +1,9 @@
+{
+  "ticketId": "TCK_1001",
+  "name": "Amina Okonkwo",
+  "email": "amina.okonkwo@example.com",
+  "subject": "I need a refund immediately",
+  "message": "I was overcharged on my last invoice. The plan shows $49 but I was billed $99. I need a refund ASAP. This is urgent.",
+  "source": "website",
+  "_note": "DUPLICATE — same ticketId as billing_high_TCK1001.json. Expected response: { accepted: true, status: 'duplicate_ignored' }"
+}

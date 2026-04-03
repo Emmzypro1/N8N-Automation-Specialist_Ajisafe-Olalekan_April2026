@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1007",
+  "name": "Ngozi Obi",
+  "email": "ngozi.obi@example.com",
+  "subject": "How do I reset my password?",
+  "message": "Hello, I forgot my account password and I cannot find the reset option on the login page. Could you please walk me through how to reset it? Thank you.",
+  "source": "chat"
+}

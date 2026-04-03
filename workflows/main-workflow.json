@@ -1,0 +1,367 @@
+{
+  "name": "Support Inbox Triage — Main Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-ticket",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook",
+      "name": "Webhook: Inbound Ticket",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [220, 300],
+      "webhookId": "support-ticket-intake"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── Field Validation ─────────────────────────────────────────────────────\n// Validates that all required fields are present and correctly typed.\n// Email must match a basic RFC-5322 pattern.\n// Returns a structured error object if validation fails.\n\nconst body = $input.first().json.body || $input.first().json;\n\nconst REQUIRED = ['ticketId', 'name', 'email', 'subject', 'message', 'source'];\nconst missing = REQUIRED.filter(f => !body[f] || String(body[f]).trim() === '');\n\nif (missing.length > 0) {\n  return [{\n    json: {\n      valid: false,\n      error: `Missing required fields: ${missing.join(', ')}`,\n      code: 'MISSING_FIELDS',\n      receivedFields: Object.keys(body)\n    }\n  }];\n}\n\n// Basic email format validation\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nif (!emailRegex.test(body.email)) {\n  return [{\n    json: {\n      valid: false,\n      error: `Invalid email format: \"${body.email}\"`,\n      code: 'INVALID_EMAIL',\n    }\n  }];\n}\n\n// Sanitise and forward\nreturn [{\n  json: {\n    valid: true,\n    ticketId: String(body.ticketId).trim(),\n    name:     String(body.name).trim(),\n    email:    String(body.email).trim().toLowerCase(),\n    subject:  String(body.subject).trim(),\n    message:  String(body.message).trim(),\n    source:   String(body.source).trim(),\n  }\n}];\n"
+      },
+      "id": "node-validate",
+      "name": "Validate Input Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-check-valid",
+      "name": "Is Input Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: false, error: $json.error, code: $json.code }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "node-respond-invalid",
+      "name": "Respond: 400 Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [880, 480]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "TicketLog",
+          "mode": "name"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "ticketId",
+              "lookupValue": "={{ $json.ticketId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-check-duplicate",
+      "name": "Check Duplicate in Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [880, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ticketId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "empty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-check-dup-branch",
+      "name": "Is Duplicate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1100, 300],
+      "notes": "TRUE = no existing row found → new ticket. FALSE = duplicate."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, ticketId: $('Validate Input Fields').first().json.ticketId, status: 'duplicate_ignored' }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-respond-duplicate",
+      "name": "Respond: duplicate_ignored",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1320, 480]
+    },
+    {
+      "parameters": {
+        "subjectField": "subject",
+        "messageField": "message",
+        "sourceField": "source"
+      },
+      "id": "node-classifier",
+      "name": "TicketClassifierNode",
+      "type": "n8n-nodes-ticket-classifier.ticketClassifierNode",
+      "typeVersion": 1,
+      "position": [1320, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge classifier output with original validated ticket data\nconst validated = $('Validate Input Fields').first().json;\nconst classified = $input.first().json;\n\nconst now = new Date().toISOString();\n\nreturn [{\n  json: {\n    ticketId:  validated.ticketId,\n    name:      validated.name,\n    email:     validated.email,\n    subject:   validated.subject,\n    message:   validated.message,\n    source:    validated.source,\n    category:  classified.category,\n    priority:  classified.priority,\n    reason:    classified.reason,\n    tags:      (classified.tags || []).join(', '),\n    createdAt: now,\n    status:    'processed',\n  }\n}];\n"
+      },
+      "id": "node-merge",
+      "name": "Merge Ticket Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 300]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "TicketLog",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "ticketId":  "={{ $json.ticketId }}",
+            "name":      "={{ $json.name }}",
+            "email":     "={{ $json.email }}",
+            "subject":   "={{ $json.subject }}",
+            "message":   "={{ $json.message }}",
+            "source":    "={{ $json.source }}",
+            "category":  "={{ $json.category }}",
+            "priority":  "={{ $json.priority }}",
+            "reason":    "={{ $json.reason }}",
+            "tags":      "={{ $json.tags }}",
+            "createdAt": "={{ $json.createdAt }}",
+            "status":    "={{ $json.status }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-store",
+      "name": "Store to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1760, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Route to the correct Slack channel based on category + priority\nconst ticket = $('Merge Ticket Data').first().json;\n\nlet channel = '#general-support';\n\nif (ticket.priority === 'high') {\n  channel = '#urgent-support';\n} else if (ticket.category === 'bug') {\n  channel = '#bug-reports';\n} else if (ticket.category === 'billing') {\n  channel = '#billing-support';\n} else if (ticket.category === 'feature_request') {\n  channel = '#feature-requests';\n}\n\nconst emoji = ticket.priority === 'high' ? ':rotating_light:' \n            : ticket.priority === 'medium' ? ':large_yellow_circle:' \n            : ':large_green_circle:';\n\nconst slackText = [\n  `${emoji} *New Support Ticket — ${ticket.priority.toUpperCase()} / ${ticket.category}*`,\n  `*ID:* ${ticket.ticketId}`,\n  `*From:* ${ticket.name} (${ticket.email})  |  *Source:* ${ticket.source}`,\n  `*Subject:* ${ticket.subject}`,\n  `*Message:* ${ticket.message.substring(0, 200)}${ticket.message.length > 200 ? '…' : ''}`,\n  `*Reason:* ${ticket.reason}`,\n  `*Tags:* ${ticket.tags || 'none'}`,\n].join('\\n');\n\nreturn [{ json: { channel, text: slackText, ticket } }];\n"
+      },
+      "id": "node-route",
+      "name": "Build Slack Routing",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1980, 300]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $json.channel }}",
+          "mode": "name"
+        },
+        "messageType": "text",
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "node-slack",
+      "name": "Send Slack Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [2200, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ accepted: true, ticketId: $('Merge Ticket Data').first().json.ticketId, status: 'processed', category: $('Merge Ticket Data').first().json.category, priority: $('Merge Ticket Data').first().json.priority }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-respond-success",
+      "name": "Respond: 200 Processed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [2420, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── Error Handler for Slack / Sheets failures ─────────────────────────────\n// Captures the error and logs it to a failures sheet + sends an alert.\nconst err = $input.first().json;\nconst ticket = $('Merge Ticket Data').first().json || {};\n\nreturn [{\n  json: {\n    failedAt:  new Date().toISOString(),\n    ticketId:  ticket.ticketId || 'unknown',\n    errorMsg:  err.error?.message || JSON.stringify(err),\n    stage:     'slack_or_storage',\n  }\n}];\n"
+      },
+      "id": "node-error-handler",
+      "name": "Capture Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2200, 500]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Failures",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "failedAt": "={{ $json.failedAt }}",
+            "ticketId": "={{ $json.ticketId }}",
+            "errorMsg": "={{ $json.errorMsg }}",
+            "stage":    "={{ $json.stage }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-log-failure",
+      "name": "Log Error to Failures Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [2420, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: Inbound Ticket": {
+      "main": [[{ "node": "Validate Input Fields", "type": "main", "index": 0 }]]
+    },
+    "Validate Input Fields": {
+      "main": [[{ "node": "Is Input Valid?", "type": "main", "index": 0 }]]
+    },
+    "Is Input Valid?": {
+      "main": [
+        [{ "node": "Check Duplicate in Sheet", "type": "main", "index": 0 }],
+        [{ "node": "Respond: 400 Validation Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check Duplicate in Sheet": {
+      "main": [[{ "node": "Is Duplicate?", "type": "main", "index": 0 }]]
+    },
+    "Is Duplicate?": {
+      "main": [
+        [{ "node": "TicketClassifierNode", "type": "main", "index": 0 }],
+        [{ "node": "Respond: duplicate_ignored", "type": "main", "index": 0 }]
+      ]
+    },
+    "TicketClassifierNode": {
+      "main": [[{ "node": "Merge Ticket Data", "type": "main", "index": 0 }]]
+    },
+    "Merge Ticket Data": {
+      "main": [[{ "node": "Store to Google Sheets", "type": "main", "index": 0 }]]
+    },
+    "Store to Google Sheets": {
+      "main": [
+        [{ "node": "Build Slack Routing", "type": "main", "index": 0 }],
+        [{ "node": "Capture Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Slack Routing": {
+      "main": [[{ "node": "Send Slack Notification", "type": "main", "index": 0 }]]
+    },
+    "Send Slack Notification": {
+      "main": [
+        [{ "node": "Respond: 200 Processed", "type": "main", "index": 0 }],
+        [{ "node": "Capture Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "Capture Error": {
+      "main": [[{ "node": "Log Error to Failures Sheet", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": ["support", "triage", "automation"],
+  "triggerCount": 1,
+  "updatedAt": "2026-04-01T00:00:00.000Z",
+  "versionId": "1"
+}

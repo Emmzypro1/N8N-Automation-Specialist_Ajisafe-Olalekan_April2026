@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1003",
+  "name": "Chisom Eze",
+  "email": "chisom.eze@techcorp.io",
+  "subject": "CRITICAL: App crash in production",
+  "message": "Our production environment has been crashing every 5 minutes since the deploy at 14:00 today. All users are affected and we are blocked. This is a critical production issue that requires immediate attention.",
+  "source": "chat"
+}

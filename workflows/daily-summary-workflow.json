@@ -1,0 +1,161 @@
+{
+  "name": "Support Inbox — Daily Summary Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "node-cron",
+      "name": "Daily Cron (08:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [220, 300],
+      "notes": "Runs every day at 08:00 server time. Adjust the cron expression to your preferred time zone."
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "TicketLog",
+          "mode": "name"
+        },
+        "options": {
+          "returnFirstMatch": false
+        }
+      },
+      "id": "node-read-all",
+      "name": "Read All Tickets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [440, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── Daily Summary Computation ────────────────────────────────────────────\n// Filters tickets from the last 24 hours and produces:\n//   - total count\n//   - breakdown by category\n//   - breakdown by priority\n//   - top 3 keywords\n\nconst allTickets = $input.all().map(i => i.json);\n\nconst now = new Date();\nconst yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);\n\n// Filter to last 24 hours (status = 'processed' only — skip duplicates)\nconst recent = allTickets.filter(t => {\n  if (!t.createdAt || t.status !== 'processed') return false;\n  const created = new Date(t.createdAt);\n  return created >= yesterday && created <= now;\n});\n\nconst total = recent.length;\n\n// Category breakdown\nconst byCategory = { billing: 0, bug: 0, feature_request: 0, general: 0 };\nrecent.forEach(t => {\n  const cat = t.category || 'general';\n  byCategory[cat] = (byCategory[cat] || 0) + 1;\n});\n\n// Priority breakdown\nconst byPriority = { high: 0, medium: 0, low: 0 };\nrecent.forEach(t => {\n  const pri = t.priority || 'low';\n  byPriority[pri] = (byPriority[pri] || 0) + 1;\n});\n\n// Top 3 keywords (simple frequency count over subject + message)\nconst STOPWORDS = new Set(['the','a','an','and','or','in','on','at','to','for','of','is','it','i','my','me','was','this','that','with','have','be','not','are','we','do','your','our']);\nconst wordFreq = {};\nrecent.forEach(t => {\n  const text = `${t.subject || ''} ${t.message || ''}`.toLowerCase();\n  const words = text.match(/[a-z]{3,}/g) || [];\n  words.forEach(w => {\n    if (!STOPWORDS.has(w)) {\n      wordFreq[w] = (wordFreq[w] || 0) + 1;\n    }\n  });\n});\n\nconst topKeywords = Object.entries(wordFreq)\n  .sort((a, b) => b[1] - a[1])\n  .slice(0, 3)\n  .map(([word, count]) => `${word} (${count})`);\n\n// Build the Slack summary message\nconst reportDate = yesterday.toISOString().split('T')[0];\nconst lines = [\n  `:bar_chart: *Daily Support Summary — ${reportDate}*`,\n  ``,\n  `*Total tickets processed (last 24h):* ${total}`,\n  ``,\n  `*By Category:*`,\n  `  • Billing: ${byCategory.billing}`,\n  `  • Bug: ${byCategory.bug}`,\n  `  • Feature Request: ${byCategory.feature_request}`,\n  `  • General: ${byCategory.general}`,\n  ``,\n  `*By Priority:*`,\n  `  :rotating_light: High: ${byPriority.high}`,\n  `  :large_yellow_circle: Medium: ${byPriority.medium}`,\n  `  :large_green_circle: Low: ${byPriority.low}`,\n  ``,\n  `*Top 3 Keywords:* ${topKeywords.length > 0 ? topKeywords.join(', ') : 'N/A'}`,\n];\n\nreturn [{\n  json: {\n    reportDate,\n    total,\n    byCategory,\n    byPriority,\n    topKeywords,\n    slackMessage: lines.join('\\n'),\n  }\n}];\n"
+      },
+      "id": "node-compute",
+      "name": "Compute Daily Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#support-daily-summary",
+          "mode": "name"
+        },
+        "messageType": "text",
+        "text": "={{ $json.slackMessage }}",
+        "otherOptions": {}
+      },
+      "id": "node-send-summary",
+      "name": "Send Daily Summary to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [880, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const err = $input.first().json;\nreturn [{\n  json: {\n    failedAt: new Date().toISOString(),\n    ticketId: 'DAILY_SUMMARY',\n    errorMsg: err.error?.message || JSON.stringify(err),\n    stage:    'daily_summary_slack',\n  }\n}];\n"
+      },
+      "id": "node-summary-error",
+      "name": "Capture Summary Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 480]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Failures",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "failedAt": "={{ $json.failedAt }}",
+            "ticketId": "={{ $json.ticketId }}",
+            "errorMsg": "={{ $json.errorMsg }}",
+            "stage":    "={{ $json.stage }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-log-summary-error",
+      "name": "Log Summary Error to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [1100, 480],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GSHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily Cron (08:00)": {
+      "main": [[{ "node": "Read All Tickets", "type": "main", "index": 0 }]]
+    },
+    "Read All Tickets": {
+      "main": [[{ "node": "Compute Daily Summary", "type": "main", "index": 0 }]]
+    },
+    "Compute Daily Summary": {
+      "main": [[{ "node": "Send Daily Summary to Slack", "type": "main", "index": 0 }]]
+    },
+    "Send Daily Summary to Slack": {
+      "main": [
+        [],
+        [{ "node": "Capture Summary Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "Capture Summary Error": {
+      "main": [[{ "node": "Log Summary Error to Sheet", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "tags": ["support", "daily-summary", "cron"],
+  "triggerCount": 1,
+  "updatedAt": "2026-04-01T00:00:00.000Z",
+  "versionId": "1"
+}

@@ -1,0 +1,8 @@
+{
+  "ticketId": "TCK_1002",
+  "name": "James Adeyemi",
+  "email": "james.adeyemi@example.com",
+  "subject": "Question about subscription plan",
+  "message": "I would like to understand what is included in the Pro subscription plan versus the basic plan. Can you send me a comparison?",
+  "source": "email"
+}
